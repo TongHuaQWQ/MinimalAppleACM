@@ -12,6 +12,7 @@
  */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -20,6 +21,19 @@ extern "C" {
 
 /* Boot-time probe entry (deferred OSMetaClass registration gated by boot-arg `acm`). */
 void minimal_appleacm_probe(void);
+
+/*
+ * Optional in-kernel bridge for companion drivers (e.g. MinimalAppleSEP / AKS).
+ * Safe to query even when acm=0..2 (returns 0 / not-supported).
+ */
+int32_t minimal_acm_is_ready_kernel(void);
+int32_t minimal_acm_copy_passphrase_kernel(const uint8_t handle[16],
+                                           uint8_t *outPass,
+                                           size_t outCap,
+                                           size_t *outLen);
+int32_t minimal_acm_attach_verified_passphrase_kernel(const uint8_t handle[16],
+                                                      const uint8_t *pass,
+                                                      size_t passLen);
 
 /*
  * Diagnostic stats array:

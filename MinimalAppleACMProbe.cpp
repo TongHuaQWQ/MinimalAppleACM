@@ -21,11 +21,12 @@ extern "C" void minimal_appleacm_static_init(void) __asm__("__GLOBAL__sub_I_Mini
 extern "C" void minimal_appleacm_start(unsigned mode);
 
 /*
- * Optional board/kernel hook for ordered deferred class registration.
- * Falls back to standard OSMetaClass::preModLoad / postModLoad when absent.
+ * Optional board/kernel hook for ordered deferred class registration
+ * (prevents sKextLock inversion on UniXNU-uke). Falls back to standard
+ * OSMetaClass::preModLoad / postModLoad when absent.
  */
-extern "C" void *minimal_acm_class_begin(const char *identifier) __attribute__((weak_import));
-extern "C" OSReturn minimal_acm_class_end(void *handle) __attribute__((weak_import));
+extern "C" void *uke_kext_class_begin(const char *identifier) __attribute__((weak_import));
+extern "C" OSReturn uke_kext_class_end(void *handle) __attribute__((weak_import));
 
 extern "C" {
 volatile int32_t minimal_appleacm_stats[8] = {0};
@@ -40,8 +41,8 @@ extern "C" void minimal_appleacm_probe(void) {
 
     minimal_appleacm_stats[1] = (int32_t)mode;
 
-    void *handle = (&minimal_acm_class_begin && &minimal_acm_class_end)
-                       ? minimal_acm_class_begin(g_kernel_kmod_info.name)
+    void *handle = (&uke_kext_class_begin && &uke_kext_class_end)
+                       ? uke_kext_class_begin(g_kernel_kmod_info.name)
                        : OSMetaClass::preModLoad(g_kernel_kmod_info.name);
     if (!handle) {
         minimal_appleacm_stats[0] = -10;
@@ -49,8 +50,8 @@ extern "C" void minimal_appleacm_probe(void) {
         return;
     }
     minimal_appleacm_static_init();
-    const OSReturn status = (&minimal_acm_class_begin && &minimal_acm_class_end)
-                                ? minimal_acm_class_end(handle)
+    const OSReturn status = (&uke_kext_class_begin && &uke_kext_class_end)
+                                ? uke_kext_class_end(handle)
                                 : OSMetaClass::postModLoad(handle);
     if (status != kOSReturnSuccess) {
         minimal_appleacm_stats[0] = -11;

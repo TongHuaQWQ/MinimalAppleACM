@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
  * MinimalAppleACM.cpp — Experimental opt-in minimal AppleCredentialManager
- * IOKit driver for UniXNU ARM64 platforms without Apple SEP hardware.
+ * IOKit skeleton for Xiaomi Pad 7 (uke) / UniXNU macOS 27.3.
  *
  * SAFETY:
- *   - Strictly disabled unless boot-arg `acm=1|2|3` is explicitly passed:
- *     1=isolated test name, 2=audit-only "AppleCredentialManager", 3=minimal protocol
+ *   - Strictly disabled unless boot-arg `uke-minimal-acm=1` (isolated test name)
+ *     or `uke-minimal-acm=2` (publishes under name "AppleCredentialManager" with
  *     command auditing) is explicitly passed.
  *   - bt235: the C++ classes are named `AppleCredentialManager` /
  *     `AppleCredentialManagerUserClient` because user space opens the service with
@@ -22,6 +22,7 @@
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
+#include <kern/clock.h>
 #include <libkern/OSKextLib.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
@@ -32,6 +33,14 @@
 #include "MinimalAppleACM.h"
 #include "MinimalAppleACMAbi.h"
 #include "MinimalAppleACMRegistry.h"
+
+static uint64_t acm_uptime_sec(void) {
+    uint64_t abstime = 0u, ns = 0u;
+    clock_get_uptime(&abstime);
+    absolutetime_to_nanoseconds(abstime, &ns);
+    uint64_t sec = ns / 1000000000ULL;
+    return sec == 0u ? 1u : sec;
+}
 
 class AppleCredentialManager;
 
@@ -73,6 +82,14 @@ public:
     uint64_t queryDoubleClick(void);
     uint64_t getLoggingLevel(void);
     void setPublishMode(uint32_t mode) { fMode = mode; }
+    bool isActiveMode(void) const { return fMode >= 3u; }
+    int32_t copyPassphraseKernel(const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE],
+                                 uint8_t *outPass,
+                                 size_t outCap,
+                                 size_t *outLen);
+    int32_t attachVerifiedPassphraseKernel(const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE],
+                                           const uint8_t *pass,
+                                           size_t passLen);
 
 private:
     IOLock             *fLock;
@@ -122,13 +139,13 @@ bool AppleCredentialManager::start(IOService *provider) {
     }
 
     registerService();
-    IOLog("MinimalACM: AppleCredentialManager started (mode=%u)\n", (unsigned)fMode);
+    IOLog("UKE ACM: AppleCredentialManager started (mode=%u)\n", (unsigned)fMode);
     return true;
 }
 
 void AppleCredentialManager::stop(IOService *provider) {
     if (fRegistry) {
-        IOLog("MinimalACM: AppleCredentialManager stopping (cmds=%u unique=%u dbl=%u loglvl=%u)\n",
+        IOLog("UKE ACM: AppleCredentialManager stopping (cmds=%u unique=%u dbl=%u loglvl=%u)\n",
               (unsigned)fRegistry->totalPerformCommands,
               (unsigned)fRegistry->auditUniqueCount,
               (unsigned)fRegistry->totalDoubleClicks,
@@ -182,9 +199,10 @@ IOReturn AppleCredentialManager::performCommand(const void *inBuf,
     uint32_t hitCount = 0;
     const size_t reqOutSize = inOutSize ? *inOutSize : 0;
 
+    const uint64_t nowSec = acm_uptime_sec();
     IOLockLock(fLock);
-    int32_t acmRc = minimal_acm_registry_perform_command(
-        fRegistry, fMode, inBuf, inSize, outBuf, inOutSize, ioFlags,
+    int32_t acmRc = minimal_acm_registry_perform_command_ex(
+        fRegistry, fMode, nowSec, inBuf, inSize, outBuf, inOutSize, ioFlags,
         &hdr, &shouldLog, &hitCount, &isNewEntry);
     minimal_appleacm_stats[3] = (int32_t)fRegistry->totalPerformCommands;
     minimal_appleacm_stats[6] = (int32_t)fRegistry->auditUniqueCount;
@@ -206,10 +224,20 @@ IOReturn AppleCredentialManager::performCommand(const void *inBuf,
             hex[i * 3 + 2] = (i + 1 < n) ? ' ' : '\0';
         }
         if (n == 0) hex[0] = '\0';
-        IOLog("MinimalACM: AUDIT cmd=0x%02x ver=0x%08x in=%u out=%u flg=%u rc=%d hits=%u hex=[%s]\n",
-              (unsigned)hdr.command, (unsigned)hdr.version,
-              (unsigned)inSize, (unsigned)reqOutSize, (unsigned)ioFlags,
-              (int)acmRc, (unsigned)hitCount, hex);
+        if (hdr.command == kMinimalACMCmdContextSetData && inSize >= MINIMAL_ACM_SET_DATA_HDR_SIZE) {
+            uint32_t dType = 0, dLen = 0;
+            memcpy(&dType, b + 24, 4);
+            memcpy(&dLen, b + 28, 4);
+            IOLog("UKE ACM: AUDIT cmd=0x%02x ver=0x%08x in=%u out=%u flg=%u rc=%d hits=%u dtype=%u dlen=%u hex=[%s]\n",
+                  (unsigned)hdr.command, (unsigned)hdr.version,
+                  (unsigned)inSize, (unsigned)reqOutSize, (unsigned)ioFlags,
+                  (int)acmRc, (unsigned)hitCount, (unsigned)dType, (unsigned)dLen, hex);
+        } else {
+            IOLog("UKE ACM: AUDIT cmd=0x%02x ver=0x%08x in=%u out=%u flg=%u rc=%d hits=%u hex=[%s]\n",
+                  (unsigned)hdr.command, (unsigned)hdr.version,
+                  (unsigned)inSize, (unsigned)reqOutSize, (unsigned)ioFlags,
+                  (int)acmRc, (unsigned)hitCount, hex);
+        }
     }
 
     if (acmRc == kMinimalACMStatusSuccess) {
@@ -257,7 +285,7 @@ bool AppleCredentialManagerUserClient::initWithTask(task_t owningTask, void *sec
     static unsigned openLogs = 0;
     if (openLogs < 8) {
         ++openLogs;
-        IOLog("MinimalACM: client open #%u type=%u\n", openLogs, (unsigned)type);
+        IOLog("UKE ACM: client open #%u type=%u\n", openLogs, (unsigned)type);
     }
     return true;
 }
@@ -397,7 +425,50 @@ IOReturn AppleCredentialManagerUserClient::externalMethod(uint32_t selector,
     }
 }
 
-/* ---------------- C Boot Entry Point (called by MinimalAppleACMProbe.cpp) ---------------- */
+/* ---------------- C Boot Entry Point & Companion Bridge ---------------- */
+
+int32_t AppleCredentialManager::copyPassphraseKernel(const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE],
+                                                     uint8_t *outPass,
+                                                     size_t outCap,
+                                                     size_t *outLen) {
+    if (outLen) *outLen = 0u;
+    if (!fLock || !fRegistry || fMode < 3u) return kMinimalACMStatusNotSupported;
+    IOLockLock(fLock);
+    int32_t rc = minimal_acm_context_copy_passphrase(fRegistry, handle, outPass, outCap, outLen);
+    IOLockUnlock(fLock);
+    return rc;
+}
+
+int32_t AppleCredentialManager::attachVerifiedPassphraseKernel(const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE],
+                                                               const uint8_t *pass,
+                                                               size_t passLen) {
+    if (!fLock || !fRegistry || fMode < 3u) return kMinimalACMStatusNotSupported;
+    const uint64_t nowSec = acm_uptime_sec();
+    IOLockLock(fLock);
+    int32_t rc = minimal_acm_context_attach_verified_passphrase_ex(fRegistry, handle, pass, passLen, nowSec);
+    IOLockUnlock(fLock);
+    return rc;
+}
+
+extern "C" int32_t minimal_acm_is_ready_kernel(void) {
+    return (gMinimalAcmInstance && gMinimalAcmInstance->isActiveMode()) ? 1 : 0;
+}
+
+extern "C" int32_t minimal_acm_copy_passphrase_kernel(const uint8_t handle[16],
+                                                      uint8_t *outPass,
+                                                      size_t outCap,
+                                                      size_t *outLen) {
+    if (outLen) *outLen = 0u;
+    if (!gMinimalAcmInstance) return kMinimalACMStatusNotSupported;
+    return gMinimalAcmInstance->copyPassphraseKernel(handle, outPass, outCap, outLen);
+}
+
+extern "C" int32_t minimal_acm_attach_verified_passphrase_kernel(const uint8_t handle[16],
+                                                                 const uint8_t *pass,
+                                                                 size_t passLen) {
+    if (!gMinimalAcmInstance) return kMinimalACMStatusNotSupported;
+    return gMinimalAcmInstance->attachVerifiedPassphraseKernel(handle, pass, passLen);
+}
 
 extern "C" void minimal_appleacm_start(unsigned mode) {
     if (gMinimalAcmInstance) {
@@ -408,7 +479,7 @@ extern "C" void minimal_appleacm_start(unsigned mode) {
     if (!svc || !svc->init()) {
         OSSafeReleaseNULL(svc);
         minimal_appleacm_stats[0] = -12;
-        printf("MinimalACM: AppleCredentialManager::init failed\n");
+        printf("UKE ACM: AppleCredentialManager::init failed\n");
         return;
     }
     svc->setPublishMode(mode);
@@ -418,7 +489,7 @@ extern "C" void minimal_appleacm_start(unsigned mode) {
         svc->detach(root);
         OSSafeReleaseNULL(svc);
         minimal_appleacm_stats[0] = -13;
-        printf("MinimalACM: AppleCredentialManager attach/start failed\n");
+        printf("UKE ACM: AppleCredentialManager attach/start failed\n");
         return;
     }
 

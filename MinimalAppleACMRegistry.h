@@ -22,6 +22,7 @@ extern "C" {
 #define MINIMAL_ACM_MAX_ENV_VARS      16u
 #define MINIMAL_ACM_MAX_ENV_LEN       128u
 #define MINIMAL_ACM_AUDIT_HEX_BYTES   24u
+#define MINIMAL_ACM_CRED_TTL_SECONDS  300u /* 5-minute monotonic reuse TTL for verified passphrase */
 
 typedef struct MinimalACMAuditEntry {
     uint8_t  command;
@@ -48,6 +49,7 @@ typedef struct MinimalACMContextSlot {
     uint32_t                  ownerPid;
     uint32_t                  flags;
     uint32_t                  credTypesMask;
+    uint64_t                  verifiedAtSec; /* monotonic uptime seconds when SEP attached verified cred */
     bool                      inUse;
     MinimalACMContextDataSlot data[MINIMAL_ACM_MAX_CTX_DATA];
 } MinimalACMContextSlot;
@@ -84,6 +86,18 @@ void minimal_acm_registry_init(MinimalACMRegistry *reg);
  * Returns an ACM status code (e.g., kMinimalACMStatusNotSupported during
  * audit-only skeleton phase, or kMinimalACMStatusInvalidParam on bad buffers).
  */
+int32_t minimal_acm_registry_perform_command_ex(MinimalACMRegistry *reg,
+                                                uint32_t mode,
+                                                uint64_t nowSec,
+                                                const void *inBuf,
+                                                size_t inSize,
+                                                void *outBuf,
+                                                size_t *inOutSize,
+                                                uint32_t ioFlags,
+                                                MinimalACMCommandHeader *outHdr,
+                                                bool *shouldLog,
+                                                uint32_t *hitCount,
+                                                bool *isNewEntry);
 int32_t minimal_acm_registry_perform_command(MinimalACMRegistry *reg,
                                              uint32_t mode,
                                              const void *inBuf,
@@ -129,6 +143,28 @@ bool minimal_acm_context_delete(MinimalACMRegistry *reg, uint64_t handleId);
 bool minimal_acm_context_delete_bytes(MinimalACMRegistry *reg,
                                       const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE]);
 uint32_t minimal_acm_context_active_count(const MinimalACMRegistry *reg);
+
+/*
+ * In-kernel companion bridge helpers (e.g. for MinimalAppleSEP / AppleKeyStore):
+ *   - copy_passphrase: reads dataType=1 (passphrase) stored in the referenced
+ *     16-byte ACM externalized context handle.
+ *   - attach_verified_passphrase: stores a verified passphrase into dataType=1
+ *     and marks credential bit 1 present on the referenced ACM context.
+ */
+int32_t minimal_acm_context_copy_passphrase(const MinimalACMRegistry *reg,
+                                            const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE],
+                                            uint8_t *outPass,
+                                            size_t outCap,
+                                            size_t *outLen);
+int32_t minimal_acm_context_attach_verified_passphrase_ex(MinimalACMRegistry *reg,
+                                                          const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE],
+                                                          const uint8_t *pass,
+                                                          size_t passLen,
+                                                          uint64_t nowSec);
+int32_t minimal_acm_context_attach_verified_passphrase(MinimalACMRegistry *reg,
+                                                       const uint8_t handle[MINIMAL_ACM_HANDLE_SIZE],
+                                                       const uint8_t *pass,
+                                                       size_t passLen);
 
 #ifdef __cplusplus
 }
