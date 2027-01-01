@@ -474,10 +474,11 @@ int32_t minimal_acm_registry_perform_command_ex(MinimalACMRegistry *reg,
                  *   real MinimalAppleSEP verification AND the policy permits
                  *   passcode satisfaction (biometrics-only / watch stay Fail-Closed).
                  *   out[0..3]   = satisfied (1 or 0)
-                 *   out[4..7]   = 1 (leaf credential requirement type)
+                 *   out[4..7]   = 1 (kACMRequirementTypePassphraseEntered)
                  *   out[8..11]  = state (2 = satisfied, 0 = unsatisfied)
                  *   out[12..15] = 0 (priority)
-                 *   out[16..19] = 0 (payload length = 0)
+                 *   out[16..19] = 4 (ACMRequirementDataPassphraseEntered length = 4)
+                 *   out[20..23] = 0 (4-byte PassphraseEntered payload)
                  */
                 uint8_t resp[MINIMAL_ACM_VERIFY_POLICY_OUTSIZE];
                 memset(resp, 0, sizeof(resp));
@@ -487,6 +488,7 @@ int32_t minimal_acm_registry_perform_command_ex(MinimalACMRegistry *reg,
                 write_le32(resp + 0, satisfied ? 1u : 0u);
                 write_le32(resp + 4, 1u);
                 write_le32(resp + 8, satisfied ? 2u : 0u);
+                write_le32(resp + 16, 4u);
                 memcpy(outBuf, resp, sizeof(resp));
                 *inOutSize = sizeof(resp);
                 return kMinimalACMStatusSuccess;
