@@ -136,7 +136,7 @@ static void test_mode3_context_lifecycle(void) {
         &hdr, &shouldLog, &hits, &isNew);
     assert(rc == kMinimalACMStatusSuccess);
 
-    /* 2c) cmd=0x03 VerifyPolicy: in=66, out=4096 -> 20B (satisfied=0 + 16B leaf req) */
+    /* 2c) cmd=0x03 VerifyPolicy: in=66, out=4096 -> 24B (satisfied=0 + 16B header + 4B payload) */
     uint8_t polReq[66];
     memset(polReq, 0, sizeof(polReq));
     uint8_t polHdr[8] = { 0x44, 0x52, 0x43, 0x53, 0x03, 0x00, 0x00, 0x02 };
@@ -152,6 +152,7 @@ static void test_mode3_context_lifecycle(void) {
     assert(polOutSz == MINIMAL_ACM_VERIFY_POLICY_OUTSIZE);
     assert(polOut[0] == 0u && polOut[1] == 0u && polOut[2] == 0u && polOut[3] == 0u);
     assert(polOut[4] == 1u);
+    assert(polOut[16] == 4u && polOut[17] == 0u && polOut[18] == 0u && polOut[19] == 0u);
 
     /* 2d) cmd=0x29 GetData (credentialEncodingSeed, dynamic type=13):
      *   Call 1: p[28]=1 (getSizeOnly), out=4 -> 4-byte LE length (32)
